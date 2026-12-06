@@ -33,7 +33,8 @@ test('packageIsVerified compares whole hostname labels', () => {
   expect(packageIsVerified('u-he/foo', pkgWithUrl('https://github.com/u-he-evil/foo.zip'))).toBe(false);
 });
 
-test('dirRead works when the base directory is a symlink', () => {
+// Creating directory symlinks on Windows needs elevated rights/junctions, so only run elsewhere.
+test.skipIf(process.platform === 'win32')('dirRead works when the base directory is a symlink', () => {
   const real = mkdtempSync(path.join(os.tmpdir(), 'oas-real-'));
   mkdirSync(path.join(real, 'a'));
   writeFileSync(path.join(real, 'a', 'f.txt'), 'x');
