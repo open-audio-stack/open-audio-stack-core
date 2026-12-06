@@ -1,6 +1,14 @@
 import path from 'path';
 import { Config } from './Config.js';
-import { dirCreate, fileCreateJson, fileCreateYaml, fileDelete, fileExists, fileReadJson } from '../helpers/fs.js';
+import {
+  dirCreate,
+  fileCreateJson,
+  fileCreateYaml,
+  fileDelete,
+  fileExists,
+  fileMove,
+  fileReadJson,
+} from '../helpers/fs.js';
 import { ConfigInterface } from '../types/Config.js';
 import { configDefaultsLocal } from '../helpers/configLocal.js';
 
@@ -9,13 +17,22 @@ export class ConfigLocal extends Config {
 
   constructor(config?: ConfigInterface) {
     super(config);
-    this.config = { ...configDefaultsLocal(), ...config };
-    this.path = path.join(this.config.appDir || '', 'config.json');
+    const defaults = configDefaultsLocal();
+    this.path = path.join(config?.appDir || defaults.appDir || '', 'config.json');
+    let saved: Partial<ConfigInterface> = {};
     if (fileExists(this.path)) {
-      this.config = { ...this.config, ...this.load() };
-    } else {
-      this.save();
+      try {
+        saved = fileReadJson(this.path) || {};
+      } catch (err) {
+        // A truncated/hand-edited config must not make every launch fail - keep a copy and
+        // start from defaults.
+        fileMove(this.path, `${this.path}.corrupt-${Date.now()}`);
+        this.log('config.json was unreadable and has been reset', err);
+      }
     }
+    // Explicit constructor arguments win over saved state, which wins over defaults.
+    this.config = { ...defaults, ...saved, ...config };
+    if (!fileExists(this.path)) this.save();
   }
 
   delete() {

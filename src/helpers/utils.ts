@@ -28,6 +28,20 @@ export function pathGetExt(path: string, sep: string = '.') {
   return path.substring(path.lastIndexOf(sep) + 1);
 }
 
+// Extension of a URL's last path segment only (no hostname, query string or fragment).
+// Returns '' when there is none.
+export function urlGetExt(url: string): string {
+  let pathname: string = url;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    /* not an absolute URL */
+  }
+  const name: string = pathname.substring(pathname.lastIndexOf('/') + 1);
+  const dot: number = name.lastIndexOf('.');
+  return dot > 0 ? name.substring(dot + 1) : '';
+}
+
 export function pathGetFilename(path: string, sep: string = '/') {
   return path.substring(path.lastIndexOf(sep) + 1);
 }
@@ -48,15 +62,17 @@ export function toSlug(val: string): string {
   return slugify(val, { lower: true, remove: URLSAFE_REGEX });
 }
 
+// One path segment of a slug: lowercase alphanumerics plus ".", "_" and "-" internally. Strict
+// allow-list on purpose - slugs are joined into filesystem paths and glob patterns (install,
+// uninstall, isPackageInstalled), so ".." / "*" / "(" etc. must never be accepted.
+const SLUG_SEGMENT_REGEX: RegExp = /^[a-z0-9](?:[a-z0-9._-]{0,98}[a-z0-9])?$/;
+
 export function isValidSlug(slug: string): boolean {
-  let valid = true;
-  // Must have exactly one slash.
-  if (slug.split('/').length !== 2) valid = false;
-  // Must be lowercase.
-  if (slug !== slug.toLowerCase()) valid = false;
-  // Must pass slugify conversion
-  if (slug !== toSlug(slug)) valid = false;
-  return valid;
+  if (typeof slug !== 'string') return false;
+  // Must be exactly "org/package".
+  const parts: string[] = slug.split('/');
+  if (parts.length !== 2) return false;
+  return parts.every(part => SLUG_SEGMENT_REGEX.test(part) && !part.includes('..'));
 }
 
 export function isValidVersion(version: string): boolean {
