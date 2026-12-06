@@ -1,4 +1,5 @@
 import path from 'path';
+import { accessSync, constants, realpathSync } from 'fs';
 import { Package } from './Package.js';
 import { PackageVersion } from '../types/Package.js';
 import { Manager } from './Manager.js';
@@ -12,7 +13,9 @@ import {
   dirIs,
   dirMove,
   dirRead,
+  dirContains,
   fileCreateFromStream,
+  fileDelete,
   fileCreateJson,
   fileCreateYaml,
   fileExec,
@@ -25,7 +28,7 @@ import {
 import { fileInstall, isAdmin, runCliAsAdmin } from '../helpers/installer.js';
 import { isValidGithubRepo, isValidSlug, isValidVersion, pathGetSlug, pathGetVersion } from '../helpers/utils.js';
 import { commandExists, getArchitecture, getSystem, isTests } from '../helpers/utilsLocal.js';
-import { apiStream } from '../helpers/api.js';
+import { apiStream, guardStream } from '../helpers/api.js';
 import { CreateQuestion, createPackageQuestions, createPackageVersionQuestions } from '../helpers/createQuestions.js';
 import { FileInterface } from '../types/File.js';
 import { FileType } from '../types/FileType.js';
@@ -43,6 +46,19 @@ import { PluginType } from '../types/PluginType.js';
 import { SystemType } from '../types/SystemType.js';
 import { packageLoadFile, packageSaveFile } from '../helpers/packageLocal.js';
 
+// Derive the cached download's filename from the URL path only (no query string/fragment, which
+// would put "?" in the name - invalid on Windows - and hide the real extension from
+// archiveExtract), percent-decoded and restricted to safe characters.
+export function downloadFilename(url: string): string {
+  let name: string;
+  try {
+    name = decodeURIComponent(path.posix.basename(new URL(url).pathname));
+  } catch {
+    name = path.basename(url.split(/[?#]/)[0]);
+  }
+  return name.replace(/[^\w.-]/g, '_') || 'download';
+}
+
 export class ManagerLocal extends Manager {
   protected typeDir: string;
   protected unsupported: string[];
@@ -52,6 +68,16 @@ export class ManagerLocal extends Manager {
     this.config = new ConfigLocal(config);
     this.typeDir = this.config.get(`${type}Dir`) as string;
     this.unsupported = [];
+  }
+
+  protected isTypeDirWritable(): boolean {
+    try {
+      dirCreate(this.typeDir);
+      accessSync(this.typeDir, constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   isPackageInstalled(slug: string, version: string): boolean {
@@ -186,36 +212,47 @@ export class ManagerLocal extends Manager {
       const version: string = pathGetVersion(subPath, path.sep);
       const filePath: string = path.join(versionDir, `index.${ext}`);
 
-      if (fileExists(filePath)) {
-        // Package Validation: check the file is structurally valid before trusting it, rather
-        // than letting Package.addVersion() throw and abort the rest of the scan over one bad
-        // package.
-        const pkgJson =
-          ext === 'yaml' ? (fileReadYaml(filePath) as PackageVersion) : (fileReadJson(filePath) as PackageVersion);
-        if (packageErrors(pkgJson).length > 0) {
+      try {
+        if (fileExists(filePath)) {
+          // Package Validation: check the file is structurally valid before trusting it, rather
+          // than letting Package.addVersion() throw and abort the rest of the scan over one bad
+          // package.
+          const pkgJson =
+            ext === 'yaml' ? (fileReadYaml(filePath) as PackageVersion) : (fileReadJson(filePath) as PackageVersion);
+          if (packageErrors(pkgJson).length > 0) {
+            this.unsupported.push(versionDir);
+            return;
+          }
+          if (installable) pkgJson.installed = true;
+          const pkg = new Package(slug);
+          pkg.addVersion(version, pkgJson);
+          this.addPackage(pkg);
+          return;
+        }
+
+        // No metadata file - most likely installed by another manager, or by hand. Fall back to
+        // whatever this manager already knows about the registry (from a prior sync()) to
+        // identify the package, and write its metadata alongside the files for next time.
+        const registryVersion: PackageVersion | undefined = this.getPackage(slug)?.getVersion(version);
+        if (!registryVersion) {
           this.unsupported.push(versionDir);
           return;
         }
-        if (installable) pkgJson.installed = true;
+        const pkgJson: PackageVersion = { ...registryVersion, ...(installable && { installed: true }) };
+        try {
+          fileCreateJson(filePath, pkgJson);
+        } catch (err) {
+          // Caching the metadata is best-effort (e.g. EACCES in a root-owned directory).
+          this.log(`Could not cache metadata for ${versionDir}`, err);
+        }
         const pkg = new Package(slug);
         pkg.addVersion(version, pkgJson);
         this.addPackage(pkg);
-        return;
-      }
-
-      // No metadata file - most likely installed by another manager, or by hand. Fall back to
-      // whatever this manager already knows about the registry (from a prior sync()) to
-      // identify the package, and write its metadata alongside the files for next time.
-      const registryVersion: PackageVersion | undefined = this.getPackage(slug)?.getVersion(version);
-      if (!registryVersion) {
+      } catch (err) {
+        // One malformed index file (truncated JSON/YAML, hand-edited) must not abort the scan.
+        this.log(`Skipping ${versionDir}:`, err);
         this.unsupported.push(versionDir);
-        return;
       }
-      const pkgJson: PackageVersion = { ...registryVersion, ...(installable && { installed: true }) };
-      fileCreateJson(filePath, pkgJson);
-      const pkg = new Package(slug);
-      pkg.addVersion(version, pkgJson);
-      this.addPackage(pkg);
     });
   }
 
@@ -250,7 +287,20 @@ export class ManagerLocal extends Manager {
     return true;
   }
 
-  async install(slug: string, version?: string) {
+  private inflight: Map<string, Promise<PackageVersion>> = new Map();
+
+  // A second install() of the same package@version (double-click, CLI + app) awaits the first
+  // instead of racing it over the same files.
+  install(slug: string, version?: string): Promise<PackageVersion> {
+    const key = `${slug}@${version ?? 'latest'}`;
+    const existing = this.inflight.get(key);
+    if (existing) return existing;
+    const promise = this.installImpl(slug, version).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, promise);
+    return promise;
+  }
+
+  private async installImpl(slug: string, version?: string): Promise<PackageVersion> {
     this.log('install', slug, version);
     // slug/version can originate from remote registry JSON (via sync(), e.g. through
     // installAll() iterating every synced package) or from a local project file - never from a
@@ -298,7 +348,9 @@ export class ManagerLocal extends Manager {
     // elevation when the only compatible files are installers.
     if (!isAdmin() && !isTests()) {
       const archiveFiles: FileInterface[] = files.filter(file => file.type === FileType.Archive);
-      if (archiveFiles.length > 0) {
+      // Only skip elevation if the target directory is actually writable - on Windows the
+      // default plugins directory is under Program Files and needs admin rights.
+      if (archiveFiles.length > 0 && this.isTypeDirWritable()) {
         files = archiveFiles;
       } else {
         await runCliAsAdmin({
@@ -306,7 +358,9 @@ export class ManagerLocal extends Manager {
           operation: 'install',
           type: this.type,
           id: slug,
-          version,
+          // The resolved version, never undefined: the elevated process runs its own sync() and
+          // would otherwise re-resolve "latest" (TOCTOU if the registry publishes in between).
+          version: versionNum,
           log: this.debug,
         });
         const returnedPkg = this.getPackage(slug)?.getVersion(versionNum);
@@ -335,18 +389,25 @@ export class ManagerLocal extends Manager {
     // typeDir and are deliberately left alone - see the download-caching note in
     // ManagerLocal.test.ts.
     const installedDirs = new Set<string>();
+    const extractDirs = new Set<string>();
     try {
       for (const key in files) {
         // Download file to temporary directory if not already downloaded.
         const file: FileInterface = files[key];
-        const filePath: string = path.join(dirDownloads, path.basename(file.url));
-        if (!fileExists(filePath)) {
-          await fileCreateFromStream(filePath, await apiStream(file.url));
+        const filePath: string = path.join(dirDownloads, downloadFilename(file.url));
+        let hash: string = fileExists(filePath) ? await fileHash(filePath) : '';
+        if (hash !== file.sha256) {
+          // Missing, stale or corrupt cache (e.g. the registry hash was corrected or the asset
+          // re-uploaded): re-fetch once rather than failing forever on the old bytes.
+          fileDelete(filePath);
+          const body = guardStream(await apiStream(file.url), { maxBytes: file.size || Infinity, url: file.url });
+          await fileCreateFromStream(filePath, body);
+          hash = await fileHash(filePath);
         }
-
-        // Check file hash matches expected hash.
-        const hash: string = await fileHash(filePath);
-        if (hash !== file.sha256) throw new Error(`${filePath} hash mismatch`);
+        if (hash !== file.sha256) {
+          fileDelete(filePath);
+          throw new Error(`${file.url} hash mismatch (expected ${file.sha256}, got ${hash})`);
+        }
 
         // If installer, run the installer headless (without the user interface).
         if (file.type === FileType.Installer) {
@@ -376,6 +437,10 @@ export class ManagerLocal extends Manager {
           if (this.type === RegistryType.Apps) formatDir = pluginFormatDir;
           else if (this.type === RegistryType.Presets) formatDir = presetFormatDir;
           else if (this.type === RegistryType.Projects) formatDir = projectFormatDir;
+          // Start from an empty extraction dir so leftovers from a failed earlier attempt aren't
+          // picked up, and clean it afterwards (see finally below).
+          dirDelete(dirSource);
+          extractDirs.add(dirSource);
           await archiveExtract(filePath, dirSource);
 
           // Move entire directory, maintaining the same folder structure.
@@ -472,6 +537,8 @@ export class ManagerLocal extends Manager {
       // nor scan() would have any way to tell the difference.
       for (const dir of installedDirs) dirDelete(dir);
       throw err;
+    } finally {
+      for (const dir of extractDirs) dirDelete(dir);
     }
     pkgVersion.installed = true;
     return pkgVersion;
@@ -587,15 +654,18 @@ export class ManagerLocal extends Manager {
       // For apps/projects/presets, files are in direct package directory
       packageDir = path.join(this.typeDir, slug, versionNum);
     }
-    let fullPath: string;
-    if (path.isAbsolute(openPath)) {
-      fullPath = openPath;
-    } else if (fileExt === 'app') {
-      // For .app bundles, construct path to executable inside Contents/MacOS/
-      const appName = path.basename(openPath, '.app');
-      fullPath = path.join(packageDir, openPath, 'Contents', 'MacOS', appName);
-    } else {
-      fullPath = path.join(packageDir, openPath);
+    // `open` comes from registry metadata. Only launch binaries inside the package's own
+    // (hash-verified) install directory - never an absolute path or one that climbs out of it.
+    if (typeof openPath !== 'string' || !openPath || path.isAbsolute(openPath)) {
+      throw new Error(`Package ${slug} has an invalid open path`);
+    }
+    const fullPath: string =
+      fileExt === 'app'
+        ? // For .app bundles, construct path to executable inside Contents/MacOS/
+          path.resolve(packageDir, openPath, 'Contents', 'MacOS', path.basename(openPath, '.app'))
+        : path.resolve(packageDir, openPath);
+    if (!dirContains(path.resolve(packageDir), fullPath)) {
+      throw new Error(`Package ${slug} open path escapes its install directory`);
     }
     const command = `"${fullPath}" ${options.join(' ')}`;
 
@@ -637,6 +707,8 @@ export class ManagerLocal extends Manager {
     // Delete all directories for this package version.
     const versionDirs: string[] = dirRead(path.join(this.typeDir, '**', slug, versionNum));
     versionDirs.forEach((versionDir: string) => {
+      // Backstop: never delete anything outside the managed tree.
+      if (!dirContains(this.typeDir, versionDir) && !dirContains(realpathSync(this.typeDir), versionDir)) return;
       dirDelete(versionDir);
     });
 

@@ -18,6 +18,7 @@ export interface Arguments {
   id: string;
   version?: string;
   log?: boolean;
+  nonce?: string;
 }
 
 export function adminArguments(): Arguments {
@@ -51,9 +52,15 @@ export function adminArguments(): Arguments {
   return args;
 }
 
+// The parent (runCliAsAdmin) only trusts result lines tagged with its per-call nonce.
+function resultPrefix(args?: Arguments): string {
+  return args?.nonce ? `OAS_RESULT:${args.nonce}:` : '';
+}
+
 export async function adminInit() {
+  let args: Arguments | undefined;
   try {
-    const args: Arguments = adminArguments();
+    args = adminArguments();
     const manager = new ManagerLocal(args.type, { appDir: args.appDir });
     if (args.log) manager.logEnable();
     manager.log('adminInit', args);
@@ -68,13 +75,13 @@ export async function adminInit() {
     }
     const result = { status: 'ok', code: 0 };
     process.stdout.write('\n');
-    console.log(JSON.stringify(result));
+    console.log(`${resultPrefix(args)}${JSON.stringify(result)}`);
     process.exit(0);
   } catch (err: any) {
     const message = err && err.message ? err.message : String(err);
     const errorResult = { status: 'error', code: err && err.code ? err.code : 1, message };
     process.stdout.write('\n');
-    console.error(JSON.stringify(errorResult));
+    console.error(`${resultPrefix(args)}${JSON.stringify(errorResult)}`);
     process.exit(typeof errorResult.code === 'number' ? errorResult.code : 1);
   }
 }

@@ -54,7 +54,7 @@ const FILE_PATH: string = path.join('test', 'new-directory', 'file.txt');
 
 test('Get directory app', () => {
   if (process.platform === 'win32') {
-    expect(dirApp()).toEqual(process.env.APPDATA || path.join(os.homedir(), DIR_APP));
+    expect(dirApp()).toEqual(path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), DIR_APP));
   } else if (process.platform === 'darwin') {
     expect(dirApp()).toEqual(`${os.homedir()}/Library/Preferences/${DIR_APP}`);
   } else {
@@ -196,7 +196,7 @@ test('Directory package', () => {
 
 test('Directory plugins', () => {
   if (process.platform === 'win32') {
-    expect(dirPlugins()).toEqual(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)\\Common Files');
+    expect(dirPlugins()).toEqual(process.env['CommonProgramFiles'] || 'C:\\Program Files\\Common Files');
   } else if (process.platform === 'darwin') {
     expect(dirPlugins()).toEqual(`${os.homedir()}/Library/Audio/Plug-ins`);
   } else {

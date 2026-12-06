@@ -7,13 +7,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'fs';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { Readable } from 'stream';
 import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import stream from 'stream/promises';
@@ -100,6 +101,12 @@ export function dirOpen(dir: string) {
   return execFileSync('xdg-open', [dir]);
 }
 
+function trimTrailingSeparators(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === '/' || value[end - 1] === '\\')) end--;
+  return value.slice(0, end);
+}
+
 export function dirRead(dir: string, options?: GlobOptionsWithFileTypesFalse): string[] {
   log('⌕', dir);
   // Glob now expects forward slashes on Windows
@@ -111,15 +118,27 @@ export function dirRead(dir: string, options?: GlobOptionsWithFileTypesFalse): s
   // Filter out any paths not starting with the base directory
   // This is to prevent issues with symlinks.
   const baseDir: string = dir.includes('*') ? dir.split('*')[0] : dir;
+  // realpath: true returns resolved paths, so resolve the base the same way - otherwise a
+  // symlinked install directory (external drive, Dropbox, macOS /var -> /private/var) filters
+  // out every result.
+  let realBase: string;
+  try {
+    realBase = realpathSync(trimTrailingSeparators(baseDir) || '.');
+  } catch {
+    return []; // Base directory does not exist (yet).
+  }
   const allPaths = globSync(dir, {
     ignore: [`${baseDir}/**/*.{app,component,lv2,vst,vst3}/**/*`],
     realpath: true,
     ...options,
   });
-  // Glob input paths use forward slashes.
-  // Glob output paths are system-specific.
-  const baseDirCrossPlatform: string = baseDir.split('/').join(path.sep);
-  return allPaths.filter(p => p.startsWith(baseDirCrossPlatform));
+  // Results can be relative (relative pattern) or absolute and symlink-resolved, so compare the
+  // absolute form against both the resolved and the unresolved base.
+  const absBase: string = path.resolve(baseDir);
+  return allPaths.filter(p => {
+    const abs: string = path.resolve(p);
+    return dirContains(realBase, abs) || dirContains(absBase, abs);
+  });
 }
 
 export function dirRename(dir: string, dirNew: string): void | boolean {
@@ -131,7 +150,16 @@ export function dirRename(dir: string, dirNew: string): void | boolean {
 
 export function fileCreate(filePath: string, data: string | Buffer): void {
   log('+', filePath);
-  return writeFileSync(filePath, data);
+  // Write to a same-directory temp file then rename, so a crash or concurrent writer can never
+  // leave a truncated file (e.g. a config.json that makes every later launch fail to parse).
+  const tmp: string = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    writeFileSync(tmp, data);
+    renameSync(tmp, filePath);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 // Writes a web stream to disk in chunks, so large downloads never need to fit in memory.
@@ -139,9 +167,12 @@ export function fileCreate(filePath: string, data: string | Buffer): void {
 // stream completes, preventing failed downloads from leaving truncated files.
 export async function fileCreateFromStream(filePath: string, body: ReadableStream<Uint8Array>): Promise<void> {
   log('+', filePath);
-  const filePathPart: string = `${filePath}.part`;
+  const filePathPart: string = `${filePath}.${process.pid}.${randomUUID()}.part`;
   try {
-    await stream.pipeline(Readable.fromWeb(body as NodeReadableStream<Uint8Array>), createWriteStream(filePathPart));
+    await stream.pipeline(
+      Readable.fromWeb(body as NodeReadableStream<Uint8Array>),
+      createWriteStream(filePathPart, { flags: 'wx' }),
+    );
     // Same directory as filePath, so this is an atomic rename rather than a cross-device copy.
     renameSync(filePathPart, filePath);
   } catch (error) {

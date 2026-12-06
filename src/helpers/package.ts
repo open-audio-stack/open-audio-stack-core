@@ -13,7 +13,7 @@ import { ProjectFile } from '../types/Project.js';
 import { ProjectType } from '../types/ProjectType.js';
 import { SystemType } from '../types/SystemType.js';
 import { PackageFileMap, PackageInterface, PackageValidationRec, PackageVersion } from '../types/Package.js';
-import { pathGetExt } from './utils.js';
+import { urlGetExt } from './utils.js';
 import yaml from 'js-yaml';
 
 export function packageCompatibleFiles(
@@ -30,7 +30,7 @@ export function packageCompatibleFiles(
       return sys.includes(system.type);
     });
     const formatAllowed =
-      excludedFormats && excludedFormats.includes(pathGetExt(file.url).toLowerCase() as FileFormat) ? false : true;
+      excludedFormats && excludedFormats.includes(urlGetExt(file.url).toLowerCase() as FileFormat) ? false : true;
     return archMatches.length && sysMatches.length && formatAllowed;
   });
 }
@@ -143,7 +143,7 @@ export function packageRecommendations(pkgVersion: PackageVersion) {
       file.systems.forEach(system => {
         supportedSystems[system.type] = true;
       });
-      const ext: string = pathGetExt(file.url).toLowerCase();
+      const ext: string = urlGetExt(file.url).toLowerCase();
       supportedFileFormats[ext] = true;
       packageRecommendationsUrl(file, recs, 'url', 'github');
 
@@ -243,10 +243,22 @@ export function packageYamlToJs(pkgYaml: string) {
 }
 
 export function packageIsVerified(slug: string, pkgVersion: PackageVersion) {
-  const org: string = slug.split('/')[0];
+  const org: string = slug.split('/')[0].toLowerCase();
   return pkgVersion.files.every(file => {
-    const url: string = file.url.toLowerCase();
-    const root: string = url.startsWith('https://github.com/') ? 'https://github.com/' + org + '/' : `https://${org}.`;
-    return url.startsWith(root);
+    let u: URL;
+    try {
+      u = new URL(file.url);
+    } catch {
+      return false;
+    }
+    if (u.protocol !== 'https:') return false;
+    const host: string = u.hostname.toLowerCase();
+    if (host === 'github.com') return u.pathname.toLowerCase().startsWith(`/${org}/`);
+    if (host === `${org}.github.io`) return true;
+    // The org must own the registrable domain: exactly "<org>.<tld>" or "www.<org>.<tld>".
+    // (Compared as whole hostname labels, so "<org>.attacker.com" is not verified.)
+    const labels: string[] = host.split('.');
+    const core: string[] = labels[0] === 'www' ? labels.slice(1) : labels;
+    return core.length === 2 && core[0] === org;
   });
 }

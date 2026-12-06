@@ -8,6 +8,7 @@ import { Base } from './Base.js';
 import { packageCompatibleFiles } from '../helpers/package.js';
 import { registryUrl } from '../helpers/registry.js';
 import { Architecture, SystemType } from '../index-browser.js';
+import { isValidSlug, isValidVersion } from '../helpers/utils.js';
 
 export class Manager extends Base {
   protected config: Config;
@@ -135,6 +136,10 @@ export class Manager extends Base {
     this.syncErrors = [];
     const registries: ConfigRegistry[] = this.config.get('registries') as ConfigRegistry[];
     const type: RegistryType = this.type;
+    // Registries are listed in priority order: the first registry to provide a given
+    // slug@version wins, so a later (e.g. third-party) registry can't silently replace an
+    // earlier, reviewed entry with its own url/sha256 (dependency confusion).
+    const seen = new Set<string>();
     for (const index in registries) {
       let json: RegistryInterface;
       try {
@@ -147,7 +152,25 @@ export class Manager extends Base {
         continue;
       }
       for (const slug in json[type]) {
+        // Reject at the trust boundary: a slug is later joined into filesystem paths and glob
+        // patterns, and registries (including user-added third-party ones) are untrusted.
+        if (!isValidSlug(slug)) {
+          this.syncErrors.push(`${slug}: invalid package slug`);
+          continue;
+        }
         for (const version in json[type][slug].versions) {
+          if (!isValidVersion(version)) {
+            this.syncErrors.push(`${slug}@${version}: invalid version`);
+            continue;
+          }
+          const key = `${slug}@${version}`;
+          if (seen.has(key)) {
+            this.syncErrors.push(
+              `${key}: already provided by a higher-priority registry, ignoring ${registries[index].name}`,
+            );
+            continue;
+          }
+          seen.add(key);
           try {
             // Add one version at a time (rather than the whole package via addPackage() in one
             // call) so a single malformed version - from a registry this manager doesn't

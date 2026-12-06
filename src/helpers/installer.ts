@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process';
 import { mkdirSync } from 'fs';
+import { randomUUID } from 'crypto';
 import os from 'os';
 import path, { dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -133,6 +134,7 @@ export interface AdminPayload {
   id: string;
   version?: string;
   log?: boolean;
+  nonce?: string;
 }
 
 // sudo-prompt's exec() only accepts a single command string run through a shell - there is no
@@ -142,15 +144,27 @@ export interface AdminPayload {
 // alphabet is only [A-Za-z0-9_-], so whatever the payload contains, the shell only ever sees
 // characters that can't be interpreted as shell syntax.
 export function runCliAsAdmin(payload: AdminPayload): Promise<void> {
+  // Only a result line carrying this per-call nonce is trusted: installers run with
+  // stdio: 'inherit', so any child process could otherwise print a spoofed {"code":0} line.
+  const nonce: string = randomUUID();
+  payload = { ...payload, nonce };
   return new Promise<void>((resolve, reject) => {
     const filename: string = fileURLToPath(import.meta.url).replace('src/', 'build/');
     const dirPathClean: string = dirname(filename).replace('app.asar', 'app.asar.unpacked');
     const script: string = path.join(dirPathClean, 'admin.js');
     const encodedPayload: string = Buffer.from(JSON.stringify(payload)).toString('base64url');
 
-    log(`Running as admin: node "${script}" --payload <encoded>`);
+    // Run the same runtime that is running us (node, or the Electron binary) rather than whatever
+    // `node` resolves to - the elevated shell has a minimal PATH and packaged apps ship no node.
+    const runtime: string = process.execPath;
+    const envPrefix: string = !process.versions.electron
+      ? ''
+      : process.platform === 'win32'
+        ? 'set ELECTRON_RUN_AS_NODE=1&& '
+        : 'ELECTRON_RUN_AS_NODE=1 ';
+    log(`Running as admin: ${runtime} "${script}" --payload <encoded>`);
 
-    const cmd = `node ${JSON.stringify(script)} --payload ${encodedPayload}`;
+    const cmd = `${envPrefix}${JSON.stringify(runtime)} ${JSON.stringify(script)} --payload ${encodedPayload}`;
 
     sudoPrompt.exec(
       cmd,
@@ -169,9 +183,9 @@ export function runCliAsAdmin(payload: AdminPayload): Promise<void> {
         let jsonPayload = null;
         for (let i = lines.length - 1; i >= 0; i--) {
           const line = lines[i].trim();
-          if (!line) continue; // Skip empty lines
+          if (!line.startsWith(`OAS_RESULT:${nonce}:`)) continue; // Only accept our nonce-tagged result
           try {
-            jsonPayload = JSON.parse(line);
+            jsonPayload = JSON.parse(line.slice(`OAS_RESULT:${nonce}:`.length));
             break; // Found valid JSON, stop searching backwards
           } catch {
             // This line is not JSON, continue searching

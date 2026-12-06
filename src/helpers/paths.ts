@@ -11,7 +11,8 @@ import { getSystem } from './utilsLocal.js';
 // filesystem.
 
 export function dirApp(dirName = 'open-audio-stack') {
-  if (getSystem() === SystemType.Win) return process.env.APPDATA || path.join(os.homedir(), dirName);
+  if (getSystem() === SystemType.Win)
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), dirName);
   else if (getSystem() === SystemType.Mac) return path.join(os.homedir(), 'Library', 'Preferences', dirName);
   return path.join(os.homedir(), '.local', 'share', dirName);
 }
@@ -30,7 +31,7 @@ export function dirPackage(pkg: PackageInterface) {
 
 export function dirPlugins() {
   if (getSystem() === SystemType.Win)
-    return process.env['ProgramFiles(x86)'] || path.join('C:', 'Program Files (x86)', 'Common Files');
+    return process.env['CommonProgramFiles'] || path.join('C:\\', 'Program Files', 'Common Files');
   else if (getSystem() === SystemType.Mac) return path.join(os.homedir(), 'Library', 'Audio', 'Plug-ins');
   // Under $HOME rather than the system-wide /usr/local/lib, matching the spec - this keeps the
   // default writable without elevation, consistent with the unprivileged archive-install path
