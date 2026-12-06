@@ -101,6 +101,12 @@ export function dirOpen(dir: string) {
   return execFileSync('xdg-open', [dir]);
 }
 
+function trimTrailingSeparators(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === '/' || value[end - 1] === '\\')) end--;
+  return value.slice(0, end);
+}
+
 export function dirRead(dir: string, options?: GlobOptionsWithFileTypesFalse): string[] {
   log('⌕', dir);
   // Glob now expects forward slashes on Windows
@@ -117,7 +123,7 @@ export function dirRead(dir: string, options?: GlobOptionsWithFileTypesFalse): s
   // out every result.
   let realBase: string;
   try {
-    realBase = realpathSync(baseDir.replace(/[\\/]+$/, '') || '.');
+    realBase = realpathSync(trimTrailingSeparators(baseDir) || '.');
   } catch {
     return []; // Base directory does not exist (yet).
   }
