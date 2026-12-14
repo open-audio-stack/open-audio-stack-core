@@ -1,3 +1,4 @@
+import { AppType, appTypes } from '../types/AppType.js';
 import { architectures, Architecture } from '../types/Architecture.js';
 import { configDefaults } from '../helpers/config.js';
 import { ConfigInterface } from '../types/Config.js';
@@ -75,6 +76,16 @@ export class Config extends Base {
 
   licenses() {
     return licenses;
+  }
+
+  // App types.
+
+  appType(type: AppType) {
+    return appTypes.filter(appType => type === appType.value)[0];
+  }
+
+  appTypes() {
+    return appTypes;
   }
 
   // Plugin formats and types.

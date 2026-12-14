@@ -27,6 +27,7 @@ export * from './helpers/utils.js';
 export * from './helpers/utilsLocal.js';
 
 // Types
+export * from './types/AppType.js';
 export * from './types/Architecture.js';
 export * from './types/Config.js';
 export * from './types/File.js';
