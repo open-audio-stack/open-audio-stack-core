@@ -131,7 +131,7 @@ export const pluginCategoryInstruments: PluginCategoryOption[] = [
     tags: ['Drums', 'Drum Kit', 'Percussion'],
   },
   {
-    name: 'FX Instrument',
+    name: 'Sound Effects',
     value: PluginCategoryInstrument.Fx,
     description: 'Sound-effect or experimental instruments.',
     tags: ['FX', 'Sound Effects'],
