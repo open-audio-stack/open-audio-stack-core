@@ -1,4 +1,5 @@
 import { isValidVersion, toSlug } from './utils.js';
+import { AppTypeOption, appTypes } from '../types/AppType.js';
 import { licenses } from '../types/License.js';
 import { PluginTypeOption, pluginTypes } from '../types/PluginType.js';
 import { PresetTypeOption, presetTypes } from '../types/PresetType.js';
@@ -52,13 +53,15 @@ export function createPackageQuestions(): CreateQuestion[] {
 // parameterized by registry type and the org/package answered via createPackageQuestions() above,
 // since several defaults (url/audio/image) are derived from them.
 export function createPackageVersionQuestions(type: RegistryType, org: string, pkg: string): CreateQuestion[] {
-  let types: PluginTypeOption[] | PresetTypeOption[] | ProjectTypeOption[] = pluginTypes;
-  if (type === RegistryType.Presets) {
+  let types: AppTypeOption[] | PluginTypeOption[] | PresetTypeOption[] | ProjectTypeOption[] = pluginTypes;
+  if (type === RegistryType.Apps) {
+    types = appTypes;
+  } else if (type === RegistryType.Presets) {
     types = presetTypes;
   } else if (type === RegistryType.Projects) {
     types = projectTypes;
   }
-  return [
+  const questions: CreateQuestion[] = [
     { name: 'name', type: 'input', message: 'Package name' },
     { name: 'author', type: 'input', message: 'Author name' },
     { name: 'description', type: 'input', message: 'Description' },
@@ -100,4 +103,6 @@ export function createPackageVersionQuestions(type: RegistryType, org: string, p
     { name: 'date', type: 'input', message: 'Date released', default: new Date().toISOString() },
     { name: 'changes', type: 'input', message: 'List of changes' },
   ];
+  // Apps have no audio preview.
+  return type === RegistryType.Apps ? questions.filter(question => question.name !== 'audio') : questions;
 }

@@ -180,7 +180,7 @@ export class ManagerLocal extends Manager {
       const pkgVersionWithPlugins = pkgVersion as PresetInterface | ProjectInterface;
       if (!pkgVersionWithPlugins.plugins) pkgVersionWithPlugins.plugins = {};
     }
-    const errors = packageErrors(pkgVersion);
+    const errors = packageErrors(pkgVersion, this.type);
     const recs = packageRecommendations(pkgVersion);
     this.logReport(slug, errors, recs);
 

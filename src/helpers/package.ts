@@ -1,5 +1,6 @@
 import * as semver from 'semver';
 import { z } from 'zod';
+import { AppType } from '../types/AppType.js';
 import { Architecture } from '../types/Architecture.js';
 import { FileInterface } from '../types/File.js';
 import { FileFormat } from '../types/FileFormat.js';
@@ -11,6 +12,7 @@ import { PresetFile } from '../types/Preset.js';
 import { PresetType } from '../types/PresetType.js';
 import { ProjectFile } from '../types/Project.js';
 import { ProjectType } from '../types/ProjectType.js';
+import { RegistryType } from '../types/Registry.js';
 import { SystemType } from '../types/SystemType.js';
 import { PackageFileMap, PackageInterface, PackageValidationRec, PackageVersion } from '../types/Package.js';
 import { urlGetExt } from './utils.js';
@@ -35,8 +37,10 @@ export function packageCompatibleFiles(
   });
 }
 
-export function packageErrors(pkgVersion: PackageVersion) {
-  return PackageVersionValidator.safeParse(pkgVersion).error?.issues || [];
+// Pass the registry type to also reject types and fields which belong to other registries.
+export function packageErrors(pkgVersion: PackageVersion, registryType?: RegistryType) {
+  const validator = registryType ? packageVersionValidator(registryType) : PackageVersionValidator;
+  return validator.safeParse(pkgVersion).error?.issues || [];
 }
 
 export function packageFileMap(pkgVersion: PackageVersion) {
@@ -83,7 +87,7 @@ export const PackageFileValidator = z.object({
   url: z.string().min(8).max(256).startsWith('https://'),
 });
 
-export const PackageTypeObj = { ...PluginType, ...PresetType, ...ProjectType };
+export const PackageTypeObj = { ...AppType, ...PluginType, ...PresetType, ...ProjectType };
 export const PackageVersionValidator = z.object({
   audio: z.optional(z.string().min(8).max(256).startsWith('https://')),
   author: z.string().min(1).max(256),
@@ -99,6 +103,18 @@ export const PackageVersionValidator = z.object({
   type: z.nativeEnum(PackageTypeObj),
   url: z.string().min(8).max(256).startsWith('https://'),
 });
+
+export function packageVersionValidator(registryType: RegistryType) {
+  const types = {
+    [RegistryType.Apps]: AppType,
+    [RegistryType.Plugins]: PluginType,
+    [RegistryType.Presets]: PresetType,
+    [RegistryType.Projects]: ProjectType,
+  };
+  const validator = PackageVersionValidator.extend({ type: z.nativeEnum(types[registryType]) });
+  // Apps have no audio preview.
+  return registryType === RegistryType.Apps ? validator.extend({ audio: z.never().optional() }) : validator;
+}
 
 export const SemverValidator = z
   .string()
