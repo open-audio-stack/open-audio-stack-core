@@ -293,11 +293,12 @@ Registries can contain different types of packages, more could be added in the f
 
 In addition to the author-supplied fields (see [Packages fields to populate](#packages-fields-to-populate)), managers add the following read-only fields to package version metadata. These are computed by the manager or registry build process, not authored by the package developer, and should not be included when creating or cloning a new package.
 
-| Field       | Type    | Description                                                                                                                                                                                                                                                         |
-| :---------- | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `installed` | boolean | Set by [Manager Local](#manager-local) commands (install/uninstall/scan) to indicate whether this version is currently installed. Omitted rather than `false` when not installed.                                                                                   |
-| `verified`  | boolean | Set when every one of the version's `files[].url` entries resolves to a domain matching the package's org (e.g. `github.com/<org>/...` or `<org>.<tld>`), as a signal that the files are actually published by the package's own author rather than a third party.  |
-| `downloads` | number  | Rollup of `files[].downloads` (itself sourced from the hosting platform's download counts, e.g. GitHub Releases), recomputed at registry build time. Omitted when zero/not yet fetched, rather than `0`, so it doesn't need to be confused with "no downloads yet." |
+| Field                 | Type     | Description                                                                                                                                                                                                                                                                   |
+| :-------------------- | :------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `installed`           | boolean  | Set by [Manager Local](#manager-local) commands (install/uninstall/scan) to indicate whether this version is currently installed. Omitted rather than `false` when not installed.                                                                                             |
+| `missingDependencies` | string[] | Set by [Manager Local](#manager-local) install when the installed binaries need system libraries which are not available on this machine, e.g. `["libwebkit2gtk-4.1.so.0"]`. Detected locally from the binaries, never stored in a registry. Omitted when nothing is missing. |
+| `verified`            | boolean  | Set when every one of the version's `files[].url` entries resolves to a domain matching the package's org (e.g. `github.com/<org>/...` or `<org>.<tld>`), as a signal that the files are actually published by the package's own author rather than a third party.            |
+| `downloads`           | number   | Rollup of `files[].downloads` (itself sourced from the hosting platform's download counts, e.g. GitHub Releases), recomputed at registry build time. Omitted when zero/not yet fetched, rather than `0`, so it doesn't need to be confused with "no downloads yet."           |
 
 ### Platform and Architecture Detection
 
@@ -420,12 +421,30 @@ Install a package by slug. Optionally including a version.
    2. When the process ends, run a local package scan to see if the installation finished correctly.
 8. Check if the file type is archive:
    1. Extract the archive to a temporary directory
-   2. Move files into the final directory e.g.
-   3. `$plugin_dir/VST/surge-synthesizer/surge/1.3.1`
-   4. `$plugin_dir/VST3/surge-synthesizer/surge/1.3.1`
+   2. Check the extracted binaries for missing system dependencies (see [Missing system dependencies](#missing-system-dependencies)). Warn the user, but do not stop the install
+   3. Move files into the final directory e.g.
+   4. `$plugin_dir/VST/surge-synthesizer/surge/1.3.1`
+   5. `$plugin_dir/VST3/surge-synthesizer/surge/1.3.1`
 9. For each moved file, save the package metadata into the same directory as `index.json`, which speeds up local scanning.
-10. Return package information with `installed = true`
+10. Return package information with `installed = true`, and `missingDependencies` if any system libraries were found to be missing
 11. Optionally re-run the scan feature to update the package index/cache.
+
+#### Missing system dependencies
+
+Registries do not list the system libraries or runtimes a file needs. These differ between operating systems and distributions, and the same library can have a different package name on each. Instead, managers check the downloaded files themselves, so the check works for every package without extra registry metadata.
+
+1. Inspect each extracted binary for the system libraries it requires, for example the `DT_NEEDED` entries of ELF files on Linux, or the imports of PE files on Windows.
+2. Compare them against the libraries available on the host. Libraries shipped in the same archive count as available.
+3. If any are missing, warn the user and name each missing library. Managers may also offer to install them with the host's package manager, but should ask first because this needs elevated permissions.
+4. Continue the install. Do not block it, because the user may be installing for a different machine.
+
+Limitations:
+
+- Libraries loaded while running (for example with `dlopen`) do not appear in the binaries and cannot be detected this way.
+- If the host's library list is unavailable, skip the check rather than report every library as missing.
+- Installer files (`.deb`, `.rpm`, `.msi`, `.pkg`, `.exe`) are not checked. Their own installer resolves dependencies.
+
+Reference implementation: Linux (ELF) is checked in [dependencies.ts](src/helpers/dependencies.ts). Windows and macOS are not yet checked.
 
 #### Install example
 
