@@ -30,6 +30,9 @@ export interface PackageBase {
   downloads?: number;
   image: string;
   installed?: boolean;
+  // Set by the manager after an install: system libraries the installed binaries need but this machine
+  // does not have. Detected locally from the binaries, never stored in a registry.
+  missingDependencies?: string[];
   license: License;
   name: string;
   tags: string[];

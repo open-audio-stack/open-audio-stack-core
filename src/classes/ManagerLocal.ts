@@ -25,6 +25,7 @@ import {
   fileReadJson,
   fileReadYaml,
 } from '../helpers/fs.js';
+import { dirMissingLibraries } from '../helpers/dependencies.js';
 import { fileInstall, isAdmin, runCliAsAdmin } from '../helpers/installer.js';
 import { isValidGithubRepo, isValidSlug, isValidVersion, pathGetSlug, pathGetVersion } from '../helpers/utils.js';
 import { commandExists, getArchitecture, getSystem, isTests } from '../helpers/utilsLocal.js';
@@ -389,6 +390,7 @@ export class ManagerLocal extends Manager {
     // typeDir and are deliberately left alone - see the download-caching note in
     // ManagerLocal.test.ts.
     const installedDirs = new Set<string>();
+    const missingDependencies = new Set<string>();
     const extractDirs = new Set<string>();
     try {
       for (const key in files) {
@@ -442,6 +444,13 @@ export class ManagerLocal extends Manager {
           dirDelete(dirSource);
           extractDirs.add(dirSource);
           await archiveExtract(filePath, dirSource);
+
+          // Warn about system libraries the extracted binaries need but this machine lacks.
+          // Detected from the binaries themselves, so it works for any package without registry
+          // metadata. Never blocks the install: the user may be installing for another machine.
+          if (system === SystemType.Linux) {
+            for (const library of await dirMissingLibraries(dirSource)) missingDependencies.add(library);
+          }
 
           // Move entire directory, maintaining the same folder structure.
           if (pkgVersion.type === PluginType.Sampler) {
@@ -541,6 +550,14 @@ export class ManagerLocal extends Manager {
       for (const dir of extractDirs) dirDelete(dir);
     }
     pkgVersion.installed = true;
+    if (missingDependencies.size) {
+      pkgVersion.missingDependencies = Array.from(missingDependencies).sort();
+      this.log(
+        `Package ${slug} needs system libraries which are not installed: ${pkgVersion.missingDependencies.join(', ')}`,
+      );
+    } else {
+      delete pkgVersion.missingDependencies;
+    }
     return pkgVersion;
   }
 
