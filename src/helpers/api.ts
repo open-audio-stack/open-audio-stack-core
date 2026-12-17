@@ -97,6 +97,8 @@ export interface GuardStreamOptions {
   // Abort once more than this many bytes have been received.
   maxBytes?: number;
   url?: string;
+  // Called after each chunk with the total number of bytes received so far.
+  onData?: (received: number) => void;
 }
 
 // Wraps a download body with an idle timeout and a byte cap. The apiFetch() timeout only covers
@@ -104,7 +106,7 @@ export interface GuardStreamOptions {
 // that streams without end fills the disk before the hash check can run.
 export function guardStream(
   body: ReadableStream<Uint8Array>,
-  { idleMs = 30000, maxBytes = Infinity, url = '' }: GuardStreamOptions = {},
+  { idleMs = 30000, maxBytes = Infinity, url = '', onData }: GuardStreamOptions = {},
 ): ReadableStream<Uint8Array> {
   let received = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -121,6 +123,7 @@ export function guardStream(
           return;
         }
         controller.enqueue(chunk);
+        onData?.(received);
         timer = setTimeout(() => controller.error(new Error(`Download stalled (${url})`)), idleMs);
       },
       flush() {
