@@ -35,6 +35,7 @@ import { FileInterface } from '../types/File.js';
 import { PluginFile } from '../types/Plugin.js';
 import { FileType } from '../types/FileType.js';
 import { RegistryType } from '../types/Registry.js';
+import { InstallProgressCallback } from '../types/InstallProgress.js';
 import { PluginFormat, pluginFormatDir } from '../types/PluginFormat.js';
 import { ConfigInterface } from '../types/Config.js';
 import { ConfigLocal } from './ConfigLocal.js';
@@ -350,16 +351,21 @@ export class ManagerLocal extends Manager {
 
   // A second install() of the same package@version (double-click, CLI + app) awaits the first
   // instead of racing it over the same files.
-  install(slug: string, version?: string): Promise<PackageVersion> {
+  // onProgress is only called for the install which does the work, not for one which joins it.
+  install(slug: string, version?: string, onProgress?: InstallProgressCallback): Promise<PackageVersion> {
     const key = `${slug}@${version ?? 'latest'}`;
     const existing = this.inflight.get(key);
     if (existing) return existing;
-    const promise = this.installImpl(slug, version).finally(() => this.inflight.delete(key));
+    const promise = this.installImpl(slug, version, onProgress).finally(() => this.inflight.delete(key));
     this.inflight.set(key, promise);
     return promise;
   }
 
-  private async installImpl(slug: string, version?: string): Promise<PackageVersion> {
+  private async installImpl(
+    slug: string,
+    version?: string,
+    onProgress?: InstallProgressCallback,
+  ): Promise<PackageVersion> {
     this.log('install', slug, version);
     // slug/version can originate from remote registry JSON (via sync(), e.g. through
     // installAll() iterating every synced package) or from a local project file - never from a
@@ -412,6 +418,16 @@ export class ManagerLocal extends Manager {
       if (archiveFiles.length > 0 && this.isTypeDirWritable()) {
         files = archiveFiles;
       } else {
+        // Download first, as the elevated process cannot report progress back. It reuses the
+        // downloaded files after checking their hashes again.
+        try {
+          for (const file of files) await this.downloadFile(slug, versionNum, file, onProgress);
+        } catch (err: any) {
+          // An earlier elevated run may own the downloads folder, so leave it to the elevated one.
+          if (err?.code !== 'EACCES' && err?.code !== 'EPERM') throw err;
+          this.log(`Could not download ${slug} before elevating`, err);
+        }
+        onProgress?.({ slug, version: versionNum, stage: 'install' });
         await runCliAsAdmin({
           appDir: this.config.get('appDir') as string,
           operation: 'install',
@@ -431,15 +447,6 @@ export class ManagerLocal extends Manager {
       }
     }
 
-    // Create temporary directory to store downloaded files.
-    const dirDownloads: string = path.join(
-      this.config.get('appDir') as string,
-      'downloads',
-      this.type,
-      slug,
-      versionNum,
-    );
-    dirCreate(dirDownloads);
     // Every directory this call populates under `this.typeDir` (the live, user-facing install
     // location that isPackageInstalled()/scan() look at) - tracked so that if a later file in
     // this loop fails (hash mismatch, extraction error, ...), everything already installed for
@@ -453,22 +460,9 @@ export class ManagerLocal extends Manager {
     const restores: (() => void)[] = [];
     try {
       for (const key in files) {
-        // Download file to temporary directory if not already downloaded.
         const file: FileInterface = files[key];
-        const filePath: string = path.join(dirDownloads, downloadFilename(file.url));
-        let hash: string = fileExists(filePath) ? await fileHash(filePath) : '';
-        if (hash !== file.sha256) {
-          // Missing, stale or corrupt cache (e.g. the registry hash was corrected or the asset
-          // re-uploaded): re-fetch once rather than failing forever on the old bytes.
-          fileDelete(filePath);
-          const body = guardStream(await apiStream(file.url), { maxBytes: file.size || Infinity, url: file.url });
-          await fileCreateFromStream(filePath, body);
-          hash = await fileHash(filePath);
-        }
-        if (hash !== file.sha256) {
-          fileDelete(filePath);
-          throw new Error(`${file.url} hash mismatch (expected ${file.sha256}, got ${hash})`);
-        }
+        const filePath: string = await this.downloadFile(slug, versionNum, file, onProgress);
+        onProgress?.({ slug, version: versionNum, stage: 'install' });
 
         // If installer, run the installer headless (without the user interface).
         if (file.type === FileType.Installer) {
@@ -644,7 +638,42 @@ export class ManagerLocal extends Manager {
     return pkgVersion;
   }
 
-  async installAll() {
+  // Download a file into the app's cache, unless an intact copy is already there.
+  protected async downloadFile(
+    slug: string,
+    version: string,
+    file: FileInterface,
+    onProgress?: InstallProgressCallback,
+  ): Promise<string> {
+    const dirDownloads: string = path.join(this.config.get('appDir') as string, 'downloads', this.type, slug, version);
+    dirCreate(dirDownloads);
+    const filePath: string = path.join(dirDownloads, downloadFilename(file.url));
+    let hash: string = '';
+    if (fileExists(filePath)) {
+      onProgress?.({ slug, version, stage: 'verify' });
+      hash = await fileHash(filePath);
+    }
+    if (hash !== file.sha256) {
+      // Missing, stale or corrupt cache (e.g. the registry hash was corrected or the asset
+      // re-uploaded): re-fetch once rather than failing forever on the old bytes.
+      fileDelete(filePath);
+      const body = guardStream(await apiStream(file.url), {
+        maxBytes: file.size || Infinity,
+        url: file.url,
+        onData: received => onProgress?.({ slug, version, stage: 'download', received, total: file.size }),
+      });
+      await fileCreateFromStream(filePath, body);
+      onProgress?.({ slug, version, stage: 'verify' });
+      hash = await fileHash(filePath);
+    }
+    if (hash !== file.sha256) {
+      fileDelete(filePath);
+      throw new Error(`${file.url} hash mismatch (expected ${file.sha256}, got ${hash})`);
+    }
+    return filePath;
+  }
+
+  async installAll(onProgress?: InstallProgressCallback) {
     // Elevate permissions if not running as admin.
     if (!isAdmin() && !isTests()) {
       await runCliAsAdmin({
@@ -660,12 +689,18 @@ export class ManagerLocal extends Manager {
     // Loop through all packages and install each one.
     for (const pkg of this.listPackages()) {
       const versionNum: string = pkg.latestVersion();
-      await this.install(pkg.slug, versionNum);
+      await this.install(pkg.slug, versionNum, onProgress);
     }
     return this.listPackages();
   }
 
-  async installDependency(slug: string, version?: string, filePath?: string, type = RegistryType.Plugins) {
+  async installDependency(
+    slug: string,
+    version?: string,
+    filePath?: string,
+    type = RegistryType.Plugins,
+    onProgress?: InstallProgressCallback,
+  ) {
     // Get dependency package information from registry.
     const manager = new ManagerLocal(type, this.config.config);
     await manager.sync();
@@ -683,7 +718,7 @@ export class ManagerLocal extends Manager {
       return pkgFile;
     }
     // Install dependency.
-    await manager.install(slug, version);
+    await manager.install(slug, version, onProgress);
     // Add dependency to local package file and save.
     if (!pkgFile[type]) pkgFile[type] = {};
     pkgFile[type][slug] = versionNum;
@@ -692,14 +727,14 @@ export class ManagerLocal extends Manager {
     return pkgFile;
   }
 
-  async installDependencies(filePath: string, type = RegistryType.Plugins) {
+  async installDependencies(filePath: string, type = RegistryType.Plugins, onProgress?: InstallProgressCallback) {
     // Loop through dependency packages and install each one.
     const pkgFile = packageLoadFile(filePath) as any;
     const manager = new ManagerLocal(type, this.config.config);
     await manager.sync();
     manager.scan();
     for (const slug in pkgFile[type]) {
-      await manager.install(slug, pkgFile[type][slug]);
+      await manager.install(slug, pkgFile[type][slug], onProgress);
     }
     pkgFile.installed = true;
     return pkgFile;

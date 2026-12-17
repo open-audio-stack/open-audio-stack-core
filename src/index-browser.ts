@@ -33,6 +33,7 @@ export * from './types/Config.js';
 export * from './types/File.js';
 export * from './types/FileFormat.js';
 export * from './types/FileType.js';
+export * from './types/InstallProgress.js';
 export * from './types/License.js';
 export * from './types/Package.js';
 export * from './types/Plugin.js';

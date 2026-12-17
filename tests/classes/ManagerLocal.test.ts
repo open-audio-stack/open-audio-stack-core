@@ -28,6 +28,7 @@ import * as fsHelpers from '../../src/helpers/fs';
 import * as installerHelpers from '../../src/helpers/installer';
 import * as utilsLocalHelpers from '../../src/helpers/utilsLocal';
 import { RegistryType } from '../../src/types/Registry';
+import { InstallProgress } from '../../src/types/InstallProgress';
 import { ConfigInterface } from '../../src/types/Config';
 import { PackageVersion } from '../../src/types/Package';
 import { Architecture } from '../../src/types/Architecture';
@@ -281,6 +282,37 @@ test('Install installer-only package still elevates when unprivileged', async ()
   isAdminSpy.mockRestore();
   isTestsSpy.mockRestore();
   runCliAsAdminSpy.mockRestore();
+});
+
+test('Install reports download, verify and install progress', async () => {
+  mockRegistrySync(REGISTRY_PACKAGE_TYPES);
+  const manager = new ManagerLocal(RegistryType.Plugins, CONFIG);
+  await manager.sync();
+  manager.scan();
+  await manager.uninstall(PLUGIN_PACKAGE.slug, PLUGIN_PACKAGE.version).catch(() => {});
+  dirDelete(path.join(APP_DIR, 'downloads', RegistryType.Plugins, PLUGIN_PACKAGE.slug));
+
+  const events: InstallProgress[] = [];
+  await manager.install(PLUGIN_PACKAGE.slug, PLUGIN_PACKAGE.version, progress => events.push(progress));
+  const downloads = events.filter(event => event.stage === 'download');
+  expect(downloads.at(-1)?.received).toEqual(downloads.at(-1)?.total);
+  expect([...new Set(events.map(event => event.stage))]).toEqual(['download', 'verify', 'install']);
+  await manager.uninstall(PLUGIN_PACKAGE.slug, PLUGIN_PACKAGE.version);
+});
+
+test('Install downloads before elevating', async () => {
+  vi.spyOn(installerHelpers, 'isAdmin').mockReturnValue(false);
+  vi.spyOn(utilsLocalHelpers, 'isTests').mockReturnValue(false);
+  const stages: string[] = [];
+  vi.spyOn(installerHelpers, 'runCliAsAdmin').mockImplementation(async () => {
+    stages.push('elevate');
+  });
+  mockRegistrySync(REGISTRY_PACKAGE_TYPES);
+  const manager = new ManagerLocal(RegistryType.Plugins, CONFIG);
+  await manager.sync();
+  await manager.install(PLUGIN_PACKAGE.slug, PLUGIN_PACKAGE.version, progress => stages.push(progress.stage));
+  expect(stages.at(-1)).toEqual('elevate');
+  expect(stages).toContain('verify');
 });
 
 test('Install rolls back already-installed files when a later file in the same version fails', async () => {
