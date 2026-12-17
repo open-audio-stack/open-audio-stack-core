@@ -110,6 +110,8 @@ export function filesMove(
   formatDir: Record<string, string>,
   // Absolute folders which replace dirTarget/$format for particular file extensions.
   formatRoots: Record<string, string> = {},
+  // Extensions whose bundles sit directly in the format folder rather than under dirSub.
+  flatExtensions: string[] = [],
 ) {
   const filesAndFolders: string[] = dirRead(`${dirSource}/**/*`);
   log('filesAndFolders', filesAndFolders);
@@ -171,7 +173,8 @@ export function filesMove(
     if (fileExtTarget === undefined)
       return log(`${fileSource} - ${fileExt || 'no extension'} not mapped to a installation folder, skipping.`);
     const formatRoot: string = formatRoots[fileExt] || path.join(dirTarget, fileExtTarget);
-    const fileTarget: string = path.join(formatRoot, dirSub, path.basename(fileSource));
+    const fileDir: string = flatExtensions.includes(fileExt) ? formatRoot : path.join(formatRoot, dirSub);
+    const fileTarget: string = path.join(fileDir, path.basename(fileSource));
     if (fileExists(fileTarget)) return log(`${fileSource} - ${fileTarget} already exists, skipping.`);
     dirCreate(path.dirname(fileTarget));
     fileMove(fileSource, fileTarget);
