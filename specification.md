@@ -166,13 +166,24 @@ Defaults to manager installation directory.
 
 ### Plugins directory
 
-Default plugin installation path per platform. Users are able to change the path via settings.
+Default plugin installation path per platform and format. Users are able to change the path via settings, in which case every format is installed to `$plugin_dir/$format`.
 
-| Platform         | Path                                          |
-| :--------------- | :-------------------------------------------- |
-| Linux platform   | `$HOME/usr/local/lib/$format`                 |
-| Mac platform     | `$HOME/Library/Audio/Plug-ins/$format`        |
-| Windows platform | `C:\Program Files (x86)\Common Files\$format` |
+| Platform         | Default plugins directory       |
+| :--------------- | :------------------------------ |
+| Linux platform   | `$HOME/usr/local/lib`           |
+| Mac platform     | `$HOME/Library/Audio/Plug-ins`  |
+| Windows platform | `C:\Program Files\Common Files` |
+
+While the default is in use, these formats are installed to their standard locations. Any other format uses `$plugin_dir/$format`.
+
+| Format | Linux         | Mac                | Windows            |
+| :----- | :------------ | :----------------- | :----------------- |
+| CLAP   | `$HOME/.clap` | `$plugin_dir/Clap` | `$plugin_dir\Clap` |
+| LV2    | `$HOME/.lv2`  | `$plugin_dir/Lv2`  | `$plugin_dir\Lv2`  |
+| VST2   | `$HOME/.vst`  | `$plugin_dir/VST`  | `$plugin_dir\VST2` |
+| VST3   | `$HOME/.vst3` | `$plugin_dir/VST3` | `$plugin_dir\VST3` |
+
+32-bit CLAP, VST2 and VST3 plugins on 64-bit Windows are installed below `C:\Program Files (x86)\Common Files`.
 
 Recommended sub-directory hierarchy to keep installed plugins separate and easier to manage:  
 `$plugin_dir/$plugin_slug/$plugin_version/`

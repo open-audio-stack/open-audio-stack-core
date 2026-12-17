@@ -46,6 +46,7 @@ import { FileFormat } from '../types/FileFormat.js';
 import { PluginType } from '../types/PluginType.js';
 import { SystemType } from '../types/SystemType.js';
 import { packageLoadFile, packageSaveFile } from '../helpers/packageLocal.js';
+import { dirPluginFormats, dirPlugins } from '../helpers/paths.js';
 
 // Derive the cached download's filename from the URL path only (no query string/fragment, which
 // would put "?" in the name - invalid on Windows - and hide the real extension from
@@ -81,8 +82,38 @@ export class ManagerLocal extends Manager {
     }
   }
 
+  // Standard per-format folders only apply to the default plugins directory - a directory chosen
+  // by the user keeps every format inside it.
+  protected usesStandardPluginDirs(): boolean {
+    return this.type === RegistryType.Plugins && path.resolve(this.typeDir) === path.resolve(dirPlugins());
+  }
+
+  // Every folder which may hold installed packages. typeDir stays first so that packages installed
+  // before per-format folders existed are still found.
+  protected typeRoots(): string[] {
+    if (!this.usesStandardPluginDirs()) return [this.typeDir];
+    const system = getSystem();
+    const formatRoots = [
+      ...Object.values(dirPluginFormats(system)),
+      ...Object.values(dirPluginFormats(system, true)),
+    ].filter(dir => !dirContains(this.typeDir, dir));
+    return [this.typeDir, ...new Set(formatRoots)];
+  }
+
+  // Glob below a root, skipping presets - on Linux they default to a folder inside ~/.vst3.
+  protected findInRoot(root: string, ...segments: string[]): string[] {
+    const found: string[] = dirRead(path.join(root, ...segments));
+    const presetsDir = this.config.get('presetsDir') as string | undefined;
+    if (root === this.typeDir || !presetsDir) return found;
+    return found.filter(dir => !dirContains(presetsDir, dir));
+  }
+
+  protected findDirs(...segments: string[]): string[] {
+    return this.typeRoots().flatMap(root => this.findInRoot(root, ...segments));
+  }
+
   isPackageInstalled(slug: string, version: string): boolean {
-    const versionDirs: string[] = dirRead(path.join(this.typeDir, '**', slug, version));
+    const versionDirs: string[] = this.findDirs('**', slug, version);
     return versionDirs.length > 0;
   }
 
@@ -203,12 +234,15 @@ export class ManagerLocal extends Manager {
     // same convention pathGetSlug()/pathGetVersion() already rely on - so this works regardless
     // of the format-specific subdirectory nesting used by install() (e.g. VST vs VST3, or no
     // format subdirectory at all for apps/presets/projects).
-    const versionDirs: string[] = dirRead(path.join(this.typeDir, '**'))
-      .filter(dirIs)
-      .filter(dir => isValidVersion(path.basename(dir)));
+    const versionDirs = this.typeRoots().flatMap(root =>
+      this.findInRoot(root, '**')
+        .filter(dirIs)
+        .filter(dir => isValidVersion(path.basename(dir)))
+        .map(versionDir => ({ root, versionDir })),
+    );
 
-    versionDirs.forEach((versionDir: string) => {
-      const subPath: string = versionDir.replace(`${this.typeDir}${path.sep}`, '');
+    versionDirs.forEach(({ root, versionDir }) => {
+      const subPath: string = versionDir.replace(`${root}${path.sep}`, '');
       const slug: string = pathGetSlug(subPath, path.sep);
       const version: string = pathGetVersion(subPath, path.sep);
       const filePath: string = path.join(versionDir, `index.${ext}`);
@@ -480,7 +514,9 @@ export class ManagerLocal extends Manager {
               installedDirs.add(dirTarget);
             } else if (this.type === RegistryType.Plugins) {
               // For plugins, move files into type-specific subdirectories
-              const filesMoved: string[] = filesMove(dirSource, this.typeDir, dirSub, formatDir);
+              const is32Bit = files[key].architectures.every(arch => arch === Architecture.X32);
+              const formatRoots = this.usesStandardPluginDirs() ? dirPluginFormats(getSystem(), is32Bit) : {};
+              const filesMoved: string[] = filesMove(dirSource, this.typeDir, dirSub, formatDir, formatRoots);
               if (filesMoved.length === 0) {
                 throw new Error(`No compatible files found to install for ${slug}`);
               }
@@ -667,6 +703,13 @@ export class ManagerLocal extends Manager {
       // For plugins, use type-specific subdirectories
       const formatDir: string = pluginFormatDir[fileExt as PluginFormat] || 'Plugin';
       packageDir = path.join(this.typeDir, formatDir, slug, versionNum);
+      if (this.usesStandardPluginDirs()) {
+        const standardDirs = [false, true]
+          .map(is32Bit => dirPluginFormats(getSystem(), is32Bit)[fileExt])
+          .filter(Boolean)
+          .map(root => path.join(root, slug, versionNum));
+        packageDir = standardDirs.find(dirExists) || packageDir;
+      }
     } else {
       // For apps/projects/presets, files are in direct package directory
       packageDir = path.join(this.typeDir, slug, versionNum);
@@ -722,21 +765,22 @@ export class ManagerLocal extends Manager {
     }
 
     // Delete all directories for this package version.
-    const versionDirs: string[] = dirRead(path.join(this.typeDir, '**', slug, versionNum));
-    versionDirs.forEach((versionDir: string) => {
-      // Backstop: never delete anything outside the managed tree.
-      if (!dirContains(this.typeDir, versionDir) && !dirContains(realpathSync(this.typeDir), versionDir)) return;
-      dirDelete(versionDir);
+    this.typeRoots().forEach(root => {
+      this.findInRoot(root, '**', slug, versionNum).forEach((versionDir: string) => {
+        // Backstop: never delete anything outside the managed tree.
+        if (!dirContains(root, versionDir) && !dirContains(realpathSync(root), versionDir)) return;
+        dirDelete(versionDir);
+      });
     });
 
     // Delete all empty directories for this package.
-    const pkgDirs: string[] = dirRead(path.join(this.typeDir, '**', slug));
+    const pkgDirs: string[] = this.findDirs('**', slug);
     pkgDirs.forEach((pkgDir: string) => {
       if (dirEmpty(pkgDir)) dirDelete(pkgDir);
     });
 
     // Delete all empty directories for the org.
-    const orgDirs: string[] = dirRead(path.join(this.typeDir, '**', slug.split('/')[0]));
+    const orgDirs: string[] = this.findDirs('**', slug.split('/')[0]);
     orgDirs.forEach((orgDir: string) => {
       if (dirEmpty(orgDir)) dirDelete(orgDir);
     });

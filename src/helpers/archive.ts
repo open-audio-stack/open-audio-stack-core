@@ -103,7 +103,14 @@ export async function archiveExtract(filePath: string, dirPath: string) {
   }
 }
 
-export function filesMove(dirSource: string, dirTarget: string, dirSub: string, formatDir: Record<string, string>) {
+export function filesMove(
+  dirSource: string,
+  dirTarget: string,
+  dirSub: string,
+  formatDir: Record<string, string>,
+  // Absolute folders which replace dirTarget/$format for particular file extensions.
+  formatRoots: Record<string, string> = {},
+) {
   const filesAndFolders: string[] = dirRead(`${dirSource}/**/*`);
   log('filesAndFolders', filesAndFolders);
 
@@ -163,7 +170,8 @@ export function filesMove(dirSource: string, dirTarget: string, dirSub: string, 
     // If this is not a supported file format, then ignore.
     if (fileExtTarget === undefined)
       return log(`${fileSource} - ${fileExt || 'no extension'} not mapped to a installation folder, skipping.`);
-    const fileTarget: string = path.join(dirTarget, fileExtTarget, dirSub, path.basename(fileSource));
+    const formatRoot: string = formatRoots[fileExt] || path.join(dirTarget, fileExtTarget);
+    const fileTarget: string = path.join(formatRoot, dirSub, path.basename(fileSource));
     if (fileExists(fileTarget)) return log(`${fileSource} - ${fileTarget} already exists, skipping.`);
     dirCreate(path.dirname(fileTarget));
     fileMove(fileSource, fileTarget);
