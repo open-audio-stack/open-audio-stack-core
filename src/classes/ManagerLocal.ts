@@ -32,6 +32,7 @@ import { commandExists, getArchitecture, getSystem, isTests } from '../helpers/u
 import { apiStream, guardStream } from '../helpers/api.js';
 import { CreateQuestion, createPackageQuestions, createPackageVersionQuestions } from '../helpers/createQuestions.js';
 import { FileInterface } from '../types/File.js';
+import { PluginFile } from '../types/Plugin.js';
 import { FileType } from '../types/FileType.js';
 import { RegistryType } from '../types/Registry.js';
 import { PluginFormat, pluginFormatDir } from '../types/PluginFormat.js';
@@ -504,7 +505,7 @@ export class ManagerLocal extends Manager {
           // Move entire directory, maintaining the same folder structure.
           // Sample libraries have their own folder, but a sampler which is a plugin goes with the
           // other plugins so hosts can find it.
-          if (pkgVersion.type === PluginType.Sampler && !files[key].contains.some(isPluginBinary)) {
+          if (pkgVersion.type === PluginType.Sampler && !(files[key] as PluginFile).contains.some(isPluginBinary)) {
             const dirTarget: string = path.join(this.typeDir, 'Samplers', dirSub);
             dirCreate(dirTarget);
             dirMove(dirSource, dirTarget);
