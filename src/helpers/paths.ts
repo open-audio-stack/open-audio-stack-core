@@ -39,6 +39,27 @@ export function dirPlugins() {
   return path.join(os.homedir(), 'usr', 'local', 'lib');
 }
 
+// Standard per-user/system plugin folders for formats which don't live in a sub-folder of
+// dirPlugins(), keyed by file extension. Anything not listed keeps dirPlugins()/$format.
+// CLAP: free-audio/clap include/clap/entry.h. VST3 and VST2: Steinberg's plug-in location docs.
+// LV2: lv2plug.in filesystem hierarchy standard.
+export function dirPluginFormats(system: SystemType = getSystem(), is32Bit = false): Record<string, string> {
+  if (system === SystemType.Linux) {
+    return {
+      clap: path.join(os.homedir(), '.clap'),
+      lv2: path.join(os.homedir(), '.lv2'),
+      so: path.join(os.homedir(), '.vst'),
+      vst3: path.join(os.homedir(), '.vst3'),
+    };
+  }
+  if (system !== SystemType.Win) return {};
+  if (is32Bit) {
+    const common = process.env['CommonProgramFiles(x86)'] || path.join('C:\\', 'Program Files (x86)', 'Common Files');
+    return { clap: path.join(common, 'CLAP'), dll: path.join(common, 'VST2'), vst3: path.join(common, 'VST3') };
+  }
+  return { dll: path.join(dirPlugins(), 'VST2') };
+}
+
 export function dirPresets() {
   if (getSystem() === SystemType.Win) return path.join(os.homedir(), 'Documents', 'VST3 Presets');
   else if (getSystem() === SystemType.Mac) return path.join(os.homedir(), 'Library', 'Audio', 'Presets');
