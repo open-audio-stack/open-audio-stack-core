@@ -595,6 +595,8 @@ For all project commands the \<`path`\> option is optional:
 - \<`path`\> \- Will use this project file
 - None \- Will use the current directory and filename `index.json`
 
+The project file is validated before use. Its `files` may be empty, as a project which is still being developed has no release yet.
+
 ### Install and add dependency
 
 #### Install and add dependency logic
