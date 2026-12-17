@@ -111,6 +111,29 @@ test('Scan identifies a package with no metadata via a prior sync', async () => 
   dirDelete(dirTarget);
 });
 
+test('Apps are only looked for where install puts them', () => {
+  const appsDir = path.join(APP_DIR, 'installed', 'apps-depth');
+  dirDelete(appsDir);
+  const versionDirs = [
+    path.join(appsDir, 'org', 'direct', '1.0.0'),
+    path.join(appsDir, 'Installers', 'org', 'installer', '1.0.0'),
+    // Belongs to some other application, so is left alone.
+    path.join(appsDir, 'Other.app', 'Contents', 'org', 'nested', '1.0.0'),
+  ];
+  versionDirs.forEach(dir => dirCreate(dir));
+  const manager = new ManagerLocal(RegistryType.Apps, { ...CONFIG, appsDir });
+  manager.scan();
+  expect(manager.getUnsupported().sort()).toEqual(
+    versionDirs
+      .slice(0, 2)
+
+      .sort(),
+  );
+  expect(manager.isPackageInstalled('org/direct', '1.0.0')).toBe(true);
+  expect(manager.isPackageInstalled('org/installer', '1.0.0')).toBe(true);
+  expect(manager.isPackageInstalled('org/nested', '1.0.0')).toBe(false);
+});
+
 test('Manager Local export', async () => {
   mockRegistrySync(REGISTRY_PACKAGE_TYPES);
   const manager = new ManagerLocal(RegistryType.Plugins, CONFIG);

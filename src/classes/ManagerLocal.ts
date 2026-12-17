@@ -123,12 +123,20 @@ export class ManagerLocal extends Manager {
     return found.filter(dir => !dirContains(presetsDir, dir));
   }
 
+  // Glob for package folders (<org>/<package>/<version>) below a root. appsDir is the system's own
+  // applications folder (e.g. /Applications), so walking all of it takes too long and could match
+  // folders which other apps own - apps are only looked for where install() puts them.
+  protected findPackageDirs(root: string, ...segments: string[]): string[] {
+    const prefixes: string[][] = this.type === RegistryType.Apps ? [[], ['Installers']] : [['**']];
+    return prefixes.flatMap(prefix => this.findInRoot(root, ...prefix, ...segments));
+  }
+
   protected findDirs(...segments: string[]): string[] {
-    return this.typeRoots().flatMap(root => this.findInRoot(root, ...segments));
+    return this.typeRoots().flatMap(root => this.findPackageDirs(root, ...segments));
   }
 
   isPackageInstalled(slug: string, version: string): boolean {
-    const versionDirs: string[] = this.findDirs('**', slug, version);
+    const versionDirs: string[] = this.findDirs(slug, version);
     return versionDirs.length > 0;
   }
 
@@ -242,15 +250,16 @@ export class ManagerLocal extends Manager {
     // been identified (e.g. after a sync()), and stale entries shouldn't linger.
     this.unsupported = [];
 
-    // Walk every directory under typeDir rather than only globbing for existing index.$ext
+    // Walk every directory under typeDir (only the install layout for apps) rather than only globbing for existing index.$ext
     // files, so packages installed by another manager (or by hand, with no metadata file at
     // all) are still discovered instead of silently invisible to scan(). A directory is treated
     // as a package version directory purely by its basename being a valid semver version - the
     // same convention pathGetSlug()/pathGetVersion() already rely on - so this works regardless
     // of the format-specific subdirectory nesting used by install() (e.g. VST vs VST3, or no
     // format subdirectory at all for apps/presets/projects).
+    const anyVersion: string[] = this.type === RegistryType.Apps ? ['*', '*', '*'] : [];
     const versionDirs = this.typeRoots().flatMap(root =>
-      this.findInRoot(root, '**')
+      this.findPackageDirs(root, ...anyVersion)
         .filter(dirIs)
         .filter(dir => isValidVersion(path.basename(dir)))
         .map(versionDir => ({ root, versionDir })),
@@ -804,7 +813,7 @@ export class ManagerLocal extends Manager {
 
     // Delete all directories for this package version.
     this.typeRoots().forEach(root => {
-      this.findInRoot(root, '**', slug, versionNum).forEach((versionDir: string) => {
+      this.findPackageDirs(root, slug, versionNum).forEach((versionDir: string) => {
         // Backstop: never delete anything outside the managed tree.
         if (!dirContains(root, versionDir) && !dirContains(realpathSync(root), versionDir)) return;
         if (this.type === RegistryType.Plugins) bundlesPaths(versionDir).forEach(bundle => dirDelete(bundle));
@@ -813,13 +822,13 @@ export class ManagerLocal extends Manager {
     });
 
     // Delete all empty directories for this package.
-    const pkgDirs: string[] = this.findDirs('**', slug);
+    const pkgDirs: string[] = this.findDirs(slug);
     pkgDirs.forEach((pkgDir: string) => {
       if (dirEmpty(pkgDir)) dirDelete(pkgDir);
     });
 
     // Delete all empty directories for the org.
-    const orgDirs: string[] = this.findDirs('**', slug.split('/')[0]);
+    const orgDirs: string[] = this.findDirs(slug.split('/')[0]);
     orgDirs.forEach((orgDir: string) => {
       if (dirEmpty(orgDir)) dirDelete(orgDir);
     });
