@@ -185,6 +185,8 @@ While the default is in use, these formats are installed to their standard locat
 
 32-bit CLAP, VST2 and VST3 plugins on 64-bit Windows are installed below `C:\Program Files (x86)\Common Files`.
 
+Audio Unit (`.component`) and LV2 (`.lv2`) bundles are placed directly in their format folder, as hosts don't search sub-folders for them. The package records which bundles it owns in `$format_dir/$plugin_slug/$plugin_version/bundles.json`.
+
 Recommended sub-directory hierarchy to keep installed plugins separate and easier to manage:  
 `$plugin_dir/$plugin_slug/$plugin_version/`
 

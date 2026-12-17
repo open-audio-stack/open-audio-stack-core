@@ -47,6 +47,7 @@ import { PluginType } from '../types/PluginType.js';
 import { SystemType } from '../types/SystemType.js';
 import { packageLoadFile, packageSaveFile } from '../helpers/packageLocal.js';
 import { dirPluginFormats, dirPlugins } from '../helpers/paths.js';
+import { bundlesPaths, bundlesRead, bundlesReplace, bundlesWrite, FLAT_BUNDLE_EXTENSIONS } from '../helpers/bundles.js';
 
 // Derive the cached download's filename from the URL path only (no query string/fragment, which
 // would put "?" in the name - invalid on Windows - and hide the real extension from
@@ -60,6 +61,19 @@ export function downloadFilename(url: string): string {
   }
   return name.replace(/[^\w.-]/g, '_') || 'download';
 }
+
+const PLUGIN_BINARY_FORMATS: string[] = [
+  PluginFormat.AudioUnits,
+  PluginFormat.AvidAudioExtension,
+  PluginFormat.CleverAudioPlugin,
+  PluginFormat.LADSPAVersion2,
+  PluginFormat.VST3,
+  PluginFormat.VSTLinux,
+  PluginFormat.VSTMac,
+  PluginFormat.VSTWin,
+];
+
+const isPluginBinary = (format: string) => PLUGIN_BINARY_FORMATS.includes(format);
 
 export class ManagerLocal extends Manager {
   protected typeDir: string;
@@ -426,6 +440,7 @@ export class ManagerLocal extends Manager {
     const installedDirs = new Set<string>();
     const missingDependencies = new Set<string>();
     const extractDirs = new Set<string>();
+    const restores: (() => void)[] = [];
     try {
       for (const key in files) {
         // Download file to temporary directory if not already downloaded.
@@ -487,7 +502,9 @@ export class ManagerLocal extends Manager {
           }
 
           // Move entire directory, maintaining the same folder structure.
-          if (pkgVersion.type === PluginType.Sampler) {
+          // Sample libraries have their own folder, but a sampler which is a plugin goes with the
+          // other plugins so hosts can find it.
+          if (pkgVersion.type === PluginType.Sampler && !files[key].contains.some(isPluginBinary)) {
             const dirTarget: string = path.join(this.typeDir, 'Samplers', dirSub);
             dirCreate(dirTarget);
             dirMove(dirSource, dirTarget);
@@ -516,16 +533,35 @@ export class ManagerLocal extends Manager {
               // For plugins, move files into type-specific subdirectories
               const is32Bit = files[key].architectures.every(arch => arch === Architecture.X32);
               const formatRoots = this.usesStandardPluginDirs() ? dirPluginFormats(getSystem(), is32Bit) : {};
-              const filesMoved: string[] = filesMove(dirSource, this.typeDir, dirSub, formatDir, formatRoots);
+              const flatDirs: Record<string, string> = Object.fromEntries(
+                FLAT_BUNDLE_EXTENSIONS.map(ext => [ext, formatRoots[ext] || path.join(this.typeDir, formatDir[ext])]),
+              );
+              const dirBackup = `${dirSource}-replaced`;
+              extractDirs.add(dirBackup);
+              restores.push(bundlesReplace(dirSource, flatDirs, slug, versionNum, dirBackup));
+              const filesMoved: string[] = filesMove(
+                dirSource,
+                this.typeDir,
+                dirSub,
+                formatDir,
+                formatRoots,
+                FLAT_BUNDLE_EXTENSIONS,
+              );
               if (filesMoved.length === 0) {
                 throw new Error(`No compatible files found to install for ${slug}`);
               }
               filesMoved.forEach((fileMoved: string) => {
-                const fileJson: string = path.join(path.dirname(fileMoved), 'index.json');
-                fileCreateJson(fileJson, pkgVersion);
+                let versionDir: string = path.dirname(fileMoved);
+                const ext: string = path.extname(fileMoved).slice(1).toLowerCase();
+                if (FLAT_BUNDLE_EXTENSIONS.includes(ext)) {
+                  installedDirs.add(fileMoved);
+                  versionDir = path.join(versionDir, dirSub);
+                  bundlesWrite(versionDir, [...new Set([...bundlesRead(versionDir), path.basename(fileMoved)])]);
+                }
+                fileCreateJson(path.join(versionDir, 'index.json'), pkgVersion);
                 // A single archive can contain multiple formats (e.g. VST3 and CLAP), moved into
                 // different formatDir subdirectories - track each one, not just the first.
-                installedDirs.add(path.dirname(fileMoved));
+                installedDirs.add(versionDir);
               });
             } else {
               // For apps/projects/presets, move entire directory without type subdirectories
@@ -581,6 +617,7 @@ export class ManagerLocal extends Manager {
       // version directory exists) while actually missing files, and neither isPackageInstalled()
       // nor scan() would have any way to tell the difference.
       for (const dir of installedDirs) dirDelete(dir);
+      restores.reverse().forEach(restore => restore());
       throw err;
     } finally {
       for (const dir of extractDirs) dirDelete(dir);
@@ -769,6 +806,7 @@ export class ManagerLocal extends Manager {
       this.findInRoot(root, '**', slug, versionNum).forEach((versionDir: string) => {
         // Backstop: never delete anything outside the managed tree.
         if (!dirContains(root, versionDir) && !dirContains(realpathSync(root), versionDir)) return;
+        if (this.type === RegistryType.Plugins) bundlesPaths(versionDir).forEach(bundle => dirDelete(bundle));
         dirDelete(versionDir);
       });
     });
