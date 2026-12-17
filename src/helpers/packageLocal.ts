@@ -1,6 +1,7 @@
 import path from 'path';
 import { fileCreateJson, fileReadJson } from './fs.js';
-import { packageErrors } from './package.js';
+import { Logger } from '../classes/Logger.js';
+import { packageErrors, packageRecommendations } from './package.js';
 import { log } from './utils.js';
 import { PackageVersion } from '../index-browser.js';
 
@@ -15,6 +16,8 @@ export function packageLoadFile(filePath?: string) {
   const errors = packageErrors(pkgFile).filter(
     error => !(error.code === 'too_small' && error.path.length === 1 && error.path[0] === 'files'),
   );
+  // Recommendations expect a well formed file, so are only worked out when there are no errors.
+  Logger.logReport(filePath, errors, errors.length > 0 ? undefined : packageRecommendations(pkgFile));
   if (errors.length > 0) throw new Error(`Package file ${filePath} has validation errors: ${JSON.stringify(errors)}`);
 
   return pkgFile;
