@@ -61,7 +61,7 @@ This specification aims to solve these issues by applying established convention
 
 ## Manager
 
-Package managers are usually applications or command-line tools, which connect to a Registry API to search/download and install packages. Package managers can be built in any technology or language, but they must be able to run on a Users machine (Linux, Mac, Win) and call the Registry API (as defined in[Open Audio Stack - Registry - Specification 1.0.0](https://docs.google.com/document/d/14ljz4XNXr02xgdDHksPMl2vaM-Jn-YnJ_VzI1WsvSKQ/edit)).
+Package managers are usually applications or command-line tools, which connect to a Registry API to search/download and install packages. Package managers can be built in any technology or language, but they must be able to run on a Users machine (Linux, Mac, Win) and call the Registry API (as defined in [Open Audio Stack - Registry - Specification 1.0.0](https://github.com/open-audio-stack/open-audio-stack-registry/blob/main/specification.md)).
 
 Package managers can be implemented as full applications with user interfaces, command-line tools or scripts. Websites can choose to implement part of this specification to make packages discoverable and easy-to-download. This specification includes examples demonstrating how it could be implemented as a command-line tool..
 
@@ -142,9 +142,11 @@ Example: Registry root `https://example.com/registry` with version `v1` → fetc
 
 Versioning is optional — if Managers call the root url, they will get the latest version by default.
 
+This config `version` is the path segment only. It is separate from the `version` field a registry returns at its root, which is the version of the Registry specification its data follows.
+
 ### App directory
 
-Defaults to manager installation directory.
+Directory where the manager stores its own config, downloads and temporary files.
 
 | Platform         | Path                                                           |
 | :--------------- | :------------------------------------------------------------- |
@@ -156,7 +158,7 @@ The Windows path uses the `%AppData%` environment variable (typically `$HOME\App
 
 ### Apps directory
 
-Defaults to manager installation directory.
+Default app installation path per platform. Users are able to change the path via settings.
 
 | Platform         | Path                           |
 | :--------------- | :----------------------------- |
@@ -187,11 +189,11 @@ While the default is in use, these formats are installed to their standard locat
 
 Audio Unit (`.component`) and LV2 (`.lv2`) bundles are placed directly in their format folder, as hosts don't search sub-folders for them. The package records which bundles it owns in `$format_dir/$plugin_slug/$plugin_version/bundles.json`.
 
-Recommended sub-directory hierarchy to keep installed plugins separate and easier to manage:  
-`$plugin_dir/$plugin_slug/$plugin_version/`
+Recommended sub-directory hierarchy inside each format directory, to keep installed plugins separate and easier to manage:  
+`$format_dir/$plugin_slug/$plugin_version/`
 
-For example:  
-`$plugin_dir/surge-synthesizer/surge/1.3.1/surge.vst3`
+For example, on Mac:  
+`$plugin_dir/VST3/surge-synthesizer/surge/1.3.1/surge.vst3`
 
 #### Get plugin directory
 
@@ -287,7 +289,7 @@ $ manager config get architecture
 x64
 ```
 
-## Manager
+## Manager Remote
 
 These functions can be run in a browser as part of a website or app. They do not rely on access to the local machine. ManagerLocal extends this with methods to install and manage plugins locally.
 
@@ -615,7 +617,7 @@ The project file is validated before use. Its `files` may be empty, as a project
 
 #### Install and add dependency example
 
-`$ manager project install <plugin-slug>@<plugin-version> <path>`
+`$ manager projects install <plugin-slug>@<plugin-version> <path>`
 
 ### Install existing dependencies
 
@@ -633,8 +635,8 @@ Install existing dependencies listed inside a package json file.
 
 #### Install dependencies example
 
-`$ manager project install <registryType> <path>`  
-`$ manager project install plugins`
+`$ manager projects install <registryType> <path>`  
+`$ manager projects install plugins`
 
 ### Uninstall and remove dependency
 
@@ -651,7 +653,7 @@ Install existing dependencies listed inside a package json file.
 
 #### Uninstall and remove dependency example
 
-`$ manager project uninstall <plugin-slug>@<plugin-version> <path>`
+`$ manager projects uninstall <plugin-slug>@<plugin-version> <path>`
 
 ### Uninstall dependencies
 
@@ -669,5 +671,5 @@ Uninstall dependencies listed inside a package json file.
 
 #### Uninstall dependencies example
 
-`$ manager project uninstall <registryType> <path>`  
-`$ manager project uninstall plugins`
+`$ manager projects uninstall <registryType> <path>`  
+`$ manager projects uninstall plugins`
