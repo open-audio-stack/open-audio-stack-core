@@ -9,9 +9,11 @@ export enum FileFormat {
   DebianPackage = 'deb', // Installer
   ExecutableInstaller = 'exe', // Installer
   RedHatPackage = 'rpm', // Installer
-  Tarball = 'gz', // Archive
+  Tarball = 'tar.gz', // Archive
+  TarballBz2 = 'tar.bz2', // Archive
   TarballLegacy = 'tgz', // Archive
-  TarballXz = 'xz', // Archive
+  TarballUncompressed = 'tar', // Archive
+  TarballXz = 'tar.xz', // Archive
   WindowsInstaller = 'msi', // Installer
   Zip = 'zip', // Archive
   Zip7 = '7z', // Archive
@@ -60,9 +62,19 @@ export const fileFormats: FileFormatOption[] = [
     name: 'Tarball',
   },
   {
+    description: 'Compressed archive format using bzip2 compression.',
+    value: FileFormat.TarballBz2,
+    name: 'Tarball (bzip2)',
+  },
+  {
     description: 'Legacy compressed archive format similar to .tar.gz.',
     value: FileFormat.TarballLegacy,
     name: 'Tarball (alt)',
+  },
+  {
+    description: 'Uncompressed archive format common on Linux and Unix systems.',
+    value: FileFormat.TarballUncompressed,
+    name: 'Tarball (uncompressed)',
   },
   {
     description: 'Compressed archive format using xz compression, common on Linux.',

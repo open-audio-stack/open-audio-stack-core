@@ -2,7 +2,7 @@ export enum PresetFormat {
   AudioUnits = 'aupreset',
   AvidAudioExtension = 'tfx',
   CleverAudioPlugin = 'clap',
-  LADSPAVersion2 = 'lv2',
+  LADSPAVersion2 = 'preset.lv2',
   NativeInstruments = 'nksf',
   RealTimeAudioSuite = 'rtas',
   SFZ = 'preset.sfz',

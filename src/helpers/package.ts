@@ -15,7 +15,7 @@ import { ProjectType } from '../types/ProjectType.js';
 import { RegistryType } from '../types/Registry.js';
 import { SystemType } from '../types/SystemType.js';
 import { PackageFileMap, PackageInterface, PackageValidationRec, PackageVersion } from '../types/Package.js';
-import { urlGetExt } from './utils.js';
+import { urlGetFormat } from './utils.js';
 import yaml from 'js-yaml';
 
 export function packageCompatibleFiles(
@@ -32,7 +32,7 @@ export function packageCompatibleFiles(
       return sys.includes(system.type);
     });
     const formatAllowed =
-      excludedFormats && excludedFormats.includes(urlGetExt(file.url).toLowerCase() as FileFormat) ? false : true;
+      excludedFormats && excludedFormats.includes(urlGetFormat(file.url) as FileFormat) ? false : true;
     return archMatches.length && sysMatches.length && formatAllowed;
   });
 }
@@ -159,7 +159,7 @@ export function packageRecommendations(pkgVersion: PackageVersion) {
       file.systems.forEach(system => {
         supportedSystems[system.type] = true;
       });
-      const ext: string = urlGetExt(file.url).toLowerCase();
+      const ext: string = urlGetFormat(file.url);
       supportedFileFormats[ext] = true;
       packageRecommendationsUrl(file, recs, 'url', 'github');
 
