@@ -6,7 +6,9 @@ import { PackageVersion } from '../../src/types/Package.js';
 import { RegistryType } from '../../src/types/Registry.js';
 import { PLUGIN } from '../data/Plugin';
 
-const app = { ...PLUGIN, audio: undefined, type: AppType.Daw } as unknown as PackageVersion;
+// Apps ship standalone executables, so the plugin fixture's files are used without their plugin formats.
+const appFiles = PLUGIN.files.map(file => ({ ...file, contains: undefined }));
+const app = { ...PLUGIN, audio: undefined, files: appFiles, type: AppType.Daw } as unknown as PackageVersion;
 const fields = (pkgVersion: PackageVersion, type?: RegistryType) =>
   packageErrors(pkgVersion, type).map(error => error.path.join('.'));
 
@@ -15,7 +17,7 @@ test('Every app type is valid for apps', () => {
 });
 
 test('App types are not valid for plugins, and plugin types are not valid for apps', () => {
-  expect(fields(app, RegistryType.Plugins)).toEqual(['type']);
+  expect(fields({ ...app, files: PLUGIN.files } as PackageVersion, RegistryType.Plugins)).toEqual(['type']);
   expect(fields({ ...app, type: 'instrument' } as unknown as PackageVersion, RegistryType.Apps)).toEqual(['type']);
 });
 

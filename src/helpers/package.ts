@@ -7,10 +7,13 @@ import { FileFormat } from '../types/FileFormat.js';
 import { FileType } from '../types/FileType.js';
 import { License } from '../types/License.js';
 import { PluginFile } from '../types/Plugin.js';
+import { PluginFormat } from '../types/PluginFormat.js';
 import { PluginType } from '../types/PluginType.js';
 import { PresetFile } from '../types/Preset.js';
+import { PresetFormat } from '../types/PresetFormat.js';
 import { PresetType } from '../types/PresetType.js';
 import { ProjectFile } from '../types/Project.js';
+import { ProjectFormat } from '../types/ProjectFormat.js';
 import { ProjectType } from '../types/ProjectType.js';
 import { RegistryType } from '../types/Registry.js';
 import { SystemType } from '../types/SystemType.js';
@@ -76,9 +79,30 @@ export const PackageSystemValidator = z.object({
   type: z.nativeEnum(SystemType),
 });
 
+// Formats a file can contain, per registry type. Apps only ship standalone executables.
+const AppFormat = {
+  LinuxStandalone: PluginFormat.LinuxStandalone,
+  MacStandalone: PluginFormat.MacStandalone,
+  WinStandalone: PluginFormat.WinStandalone,
+} as const;
+const containsFormats = {
+  [RegistryType.Apps]: AppFormat,
+  [RegistryType.Plugins]: PluginFormat,
+  [RegistryType.Presets]: PresetFormat,
+  [RegistryType.Projects]: ProjectFormat,
+};
+// Without a registry type, accept a value from any registry's formats. Keyed by value, because
+// the enums share key names (e.g. AudioUnits is 'component' for plugins, 'aupreset' for presets).
+const AnyFormat: Record<string, string> = Object.fromEntries(
+  [PluginFormat, PresetFormat, ProjectFormat].flatMap(formats => Object.values(formats)).map(value => [value, value]),
+);
+const ContainsValidator = (formats: Record<string, string>) =>
+  z.nativeEnum(formats).array().max(Object.keys(formats).length);
+
 export const PackageFileValidator = z.object({
   architectures: z.nativeEnum(Architecture).array().min(1).max(Object.keys(Architecture).length),
   attested: z.boolean().optional(),
+  contains: ContainsValidator(AnyFormat).optional(),
   downloads: z.number().min(0).optional(),
   sha256: z.string().length(64),
   size: z.number().min(8).max(9999999999),
@@ -111,7 +135,15 @@ export function packageVersionValidator(registryType: RegistryType) {
     [RegistryType.Presets]: PresetType,
     [RegistryType.Projects]: ProjectType,
   };
-  const validator = PackageVersionValidator.extend({ type: z.nativeEnum(types[registryType]) });
+  // Plugins, presets and projects must say which formats each file contains. Apps may omit it.
+  const contains = ContainsValidator(containsFormats[registryType]);
+  const fileValidator = PackageFileValidator.extend({
+    contains: registryType === RegistryType.Apps ? contains.optional() : contains.min(1),
+  });
+  const validator = PackageVersionValidator.extend({
+    files: z.array(fileValidator).min(1).max(256),
+    type: z.nativeEnum(types[registryType]),
+  });
   // Apps have no audio preview.
   return registryType === RegistryType.Apps ? validator.extend({ audio: z.never().optional() }) : validator;
 }
