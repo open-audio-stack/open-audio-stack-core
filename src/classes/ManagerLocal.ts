@@ -279,7 +279,7 @@ export class ManagerLocal extends Manager {
           // package.
           const pkgJson =
             ext === 'yaml' ? (fileReadYaml(filePath) as PackageVersion) : (fileReadJson(filePath) as PackageVersion);
-          if (packageErrors(pkgJson).length > 0) {
+          if (packageErrors(pkgJson, this.type).length > 0) {
             this.unsupported.push(versionDir);
             return;
           }
