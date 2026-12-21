@@ -8,6 +8,7 @@ import {
   pathGetFilename,
   pathGetSlug,
   pathGetVersion,
+  urlGetFormat,
 } from '../../src/helpers/utils';
 
 const PLUGIN_ORG = 'surge-synthesizer';
@@ -67,4 +68,18 @@ test('Path get version', () => {
   expect(
     pathGetVersion(path.join(PLUGIN_ORG, PLUGIN_ID, PLUGIN_VERSION, 'suffix-dir', 'surge.vst3'), path.sep),
   ).toEqual(PLUGIN_VERSION);
+});
+
+test('Url get format', () => {
+  const base = 'https://github.com/org/repo/releases/download/1.0.0';
+  expect(urlGetFormat(`${base}/plugin-linux.tar.gz`)).toEqual('tar.gz');
+  expect(urlGetFormat(`${base}/plugin-linux.tar.xz`)).toEqual('tar.xz');
+  expect(urlGetFormat(`${base}/plugin-linux.TAR.BZ2`)).toEqual('tar.bz2');
+  expect(urlGetFormat(`${base}/plugin-linux.tgz`)).toEqual('tgz');
+  expect(urlGetFormat(`${base}/plugin-linux.tar`)).toEqual('tar');
+  expect(urlGetFormat(`${base}/plugin-mac.zip?raw=true`)).toEqual('zip');
+  expect(urlGetFormat(`${base}/Plugin.AppImage`)).toEqual('appimage');
+  // A single gzipped file is not a tarball.
+  expect(urlGetFormat(`${base}/notes.txt.gz`)).toEqual('gz');
+  expect(urlGetFormat(`${base}/plugin`)).toEqual('');
 });

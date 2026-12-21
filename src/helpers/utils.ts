@@ -42,6 +42,24 @@ export function urlGetExt(url: string): string {
   return dot > 0 ? name.substring(dot + 1) : '';
 }
 
+// Formats whose extension has two parts. Checked before the last extension alone.
+const COMPOUND_EXTENSIONS: string[] = ['tar.gz', 'tar.xz', 'tar.bz2'];
+
+// File format of a URL's last path segment, lowercased: a two-part extension such as `tar.gz`
+// when the name ends with one, otherwise the last extension. Returns '' when there is none.
+export function urlGetFormat(url: string): string {
+  const ext: string = urlGetExt(url).toLowerCase();
+  if (!ext) return '';
+  let pathname: string = url;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    /* not an absolute URL */
+  }
+  const name: string = pathname.substring(pathname.lastIndexOf('/') + 1).toLowerCase();
+  return COMPOUND_EXTENSIONS.find(compound => name.endsWith(`.${compound}`)) || ext;
+}
+
 export function pathGetFilename(path: string, sep: string = '/') {
   return path.substring(path.lastIndexOf(sep) + 1);
 }

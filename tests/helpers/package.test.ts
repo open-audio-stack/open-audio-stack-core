@@ -181,3 +181,20 @@ test('Package compatible files respects exclusions when alternatives exist', () 
   expect(result).toHaveLength(1);
   expect(result[0].url).toContain('.deb');
 });
+
+test('Package recommendations accept every tarball format', () => {
+  for (const ext of ['tar.gz', 'tar.xz', 'tar.bz2', 'tgz', 'tar']) {
+    const pkg: PackageVersion = structuredClone(PLUGIN);
+    pkg.files = [{ ...PLUGIN.files[0], url: `https://github.com/org/repo/releases/download/1.0.0/plugin.${ext}` }];
+    expect(packageRecommendations(pkg)).not.toContainEqual({ field: 'url', rec: 'not a supported format' });
+  }
+});
+
+test('Package compatible files can exclude tarballs by their full format', () => {
+  const pkg: PackageVersion = structuredClone(PLUGIN);
+  pkg.files = [{ ...PLUGIN.files[0], url: 'https://github.com/org/repo/releases/download/1.0.0/plugin.tar.xz' }];
+  const { architectures, systems } = pkg.files[0];
+  const systemTypes = systems.map(system => system.type);
+  expect(packageCompatibleFiles(pkg, architectures, systemTypes, [FileFormat.TarballXz])).toEqual([]);
+  expect(packageCompatibleFiles(pkg, architectures, systemTypes, [FileFormat.Zip])).toHaveLength(1);
+});
